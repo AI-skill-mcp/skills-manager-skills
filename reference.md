@@ -185,3 +185,17 @@ Git 管理的真身（.agents/skills/ 或 ~/.agents/skills/）
 | 多工具，很少改 Skill | `.agents/skills/` + symlink |
 | 多工具，常改但能守纪律 | 上者 + 每 skill 独立 Git |
 | 多工具，难守纪律 | 上者 + Skilled/Adept drift 检测 |
+
+---
+
+## 七、远程 Organization Skills 检索（初始化）
+
+脚本：`scripts/remote_skills.py`（依赖 `gh auth login` 或 `GITHUB_TOKEN`）
+
+```bash
+python scripts/remote_skills.py list --org my-org --compare-local --skills-root .agents/skills
+python scripts/remote_skills.py pull --org my-org --all-remote-only --skills-root .agents/skills
+python scripts/remote_skills.py pull --org my-org --skills foo,bar --skills-root .agents/skills
+```
+
+初始化 AskQuestion 流程见 [workflows/init.md](workflows/init.md) 步骤 1.2.1。

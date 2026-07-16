@@ -32,20 +32,25 @@ python scripts/scan_skills.py --write-registry
 
 ---
 
-## 示例 3：首次初始化（低频 → 读 workflows/init.md）
+## 示例 3：首次初始化 + 远程 skills 本地化（低频 → init.md）
 
-**用户**：首次安装 skills-manager
-
-Agent **读取** [workflows/init.md](workflows/init.md)，AskQuestion 后：
+**用户**：首次安装，Organization 为 `my-github-org`
 
 ```bash
+# 1. 检索远程 org 下 skills
+python scripts/remote_skills.py list --org my-github-org --compare-local
+
+# 2. AskQuestion：是否下载远程仅有项 → 用户选 all
+python scripts/remote_skills.py pull --org my-github-org --all-remote-only \
+  --skills-root .agents/skills
+
+# 3. 持久化配置
 python scripts/skills_config.py init \
   --skills-root .agents/skills \
   --remote-enabled --org "my-github-org" \
   --auto-commit ask --check-on-invoke true --host-tool cursor
-# → 写入本技能目录 skills-config.yaml（非 .agents/）
+
 python scripts/scan_skills.py --write-registry
-# → 写入本技能目录 skills-registry.yaml
 python scripts/init_skill_git.py --setup-remote
 ```
 

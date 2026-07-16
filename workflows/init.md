@@ -42,6 +42,52 @@ python scripts/skills_config.py show    # 若已部分初始化
 | `remote.visibility` | `private` |
 | `remote.push_policy` | `ask`（`ask` / `always` / `never`） |
 
+#### 1.2.1 检索远程 Organization 已有 skills（仅 `configure` 时）
+
+用户确认 Organization 后，**立即检索**该组织下含 `SKILL.md` 的仓库：
+
+```bash
+python scripts/remote_skills.py list --org "<organization>" \
+  --compare-local --skills-root "<skills_root>"
+```
+
+向用户展示清单（Markdown 表格）：
+
+```markdown
+## 远程 Organization `<org>` Skills 清单
+
+| Skill | 可见性 | 更新日期 | 本地状态 |
+| :--- | :--- | :--- | :--- |
+| pdf-processing | private | 2026-07-10 | 远程仅有 |
+| skills-manager | private | 2026-07-16 | 本地已有 ✓ |
+```
+
+**AskQuestion**：
+
+> 是否将远程 Organization 中的 skills **先下载到本地中心目录**？
+
+| 选项 | 含义 |
+| :--- | :--- |
+| `skip` | 不下载，继续初始化 |
+| `all` | 下载全部「远程仅有」的 skills |
+| `partial` | 用户勾选要下载的 skill 列表 |
+
+执行下载（用户确认后）：
+
+```bash
+# 全部远程仅有（使用 1.1 确认的中心目录）
+python scripts/remote_skills.py pull --org "<organization>" --all-remote-only \
+  --skills-root "<skills_root>"
+
+# 或指定部分
+python scripts/remote_skills.py pull --org "<organization>" --skills "foo,bar" \
+  --skills-root "<skills_root>"
+```
+
+下载完成后继续 1.3–1.4，再执行步骤 2 持久化配置。
+
+依赖：`gh auth login` 或 `GITHUB_TOKEN`。无法访问远程时提示用户并允许跳过。
+
 ### 1.3 Skills 更新后是否自动提交
 
 | 值 | 行为 |
@@ -77,7 +123,9 @@ python scripts/skills_config.py init \
   --host-tool cursor
 ```
 
-不启用远程时省略 `--remote-enabled --org`。
+不启用远程时省略 `--remote-enabled --org`（跳过 1.2.1）。
+
+> **推荐顺序**：1.2 确认 org → **1.2.1 检索并可选下载远程 skills** → 1.3–1.4 其余项 → 步骤 2 持久化。
 
 ## 步骤 3：扫描现有 skills
 

@@ -141,7 +141,7 @@ python scripts/remote_config.py set-push-remote --skill <name> --push-remote tru
 
 | 文档 | 何时读取 |
 | :--- | :--- |
-| [workflows/init.md](workflows/init.md) | 首次初始化 |
+| [workflows/init.md](workflows/init.md) | 首次初始化（含远程 org skills 检索与本地化） |
 | [workflows/unify.md](workflows/unify.md) | 统一管理 / 迁移 |
 | [reference.md](reference.md) | 路径表、配置 Schema |
 | [examples.md](examples.md) | 操作示例 |

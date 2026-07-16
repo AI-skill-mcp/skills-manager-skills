@@ -31,6 +31,7 @@ skills-manager-skills/          # 本技能包
     ├── remote_config.py
     ├── git_remote_utils.py
     ├── detect_tools.py
+    ├── remote_skills.py      # 远程 org skills 检索与本地化
     └── migrate_skill.py
 ```
 
