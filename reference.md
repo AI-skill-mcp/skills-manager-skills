@@ -56,6 +56,8 @@ workspace:
   root: /abs/path/to/project      # 工作区根
   scope: project                  # project | user
   skills_root: .agents/skills     # 本地 skills 存储中心（初始化时与用户确认）
+  tool_skills_dir: ~/.workbuddy/skills  # 当前宿主工具的 skills 目录；留 null 自动探测
+  extra_roots: []                 # 额外要扫描的 skills 根目录列表
 
 remote:
   enabled: true
@@ -79,6 +81,8 @@ invoke:
 | 配置块 | 初始化确认项 |
 | :--- | :--- |
 | `workspace.skills_root` | 本地 skills 中心目录 |
+| `workspace.tool_skills_dir` | 当前宿主工具的 skills 目录（如 WorkBuddy 自带 skills）；留空自动探测 |
+| `workspace.extra_roots` | 额外要扫描的 skills 根目录列表 |
 | `remote.organization` | 默认远程存储组织 |
 | `git.auto_commit` | 更新后是否自动 Git 提交 |
 | `watch.check_on_invoke` | 是否每次自动检查变动 |
@@ -112,6 +116,11 @@ skills:
     summary: 跨工具 Skills 中心化管理
     updated_at: "2026-07-16"
     path: .agents/skills/skills-manager
+    real_path: /abs/path/to/.agents/skills/skills-manager   # 真实路径（已解析软链）
+    contexts: [central, workbuddy]        # 该 skill 出现于哪些扫描根（多根去重后合并）
+    locations:
+      central: /abs/path/to/.agents/skills/skills-manager
+      workbuddy: /abs/path/to/.workbuddy/skills/skills-manager   # 若为软链则指向真身
     git_managed: true
     has_local_changes: false
     source: local
@@ -123,6 +132,8 @@ skills:
       dirty: false
       suggested_remote_url: null
 ```
+
+> **多根扫描说明**：扫描会覆盖 `central`（中心化目录）+ `tool_skills_dir`（宿主工具目录，如 `~/.workbuddy/skills`）+ `extra_roots`。按 `real_path` 去重：同一 skill 在多个根出现时只记一条，`contexts` 记录所有出现位置，`locations` 记录每个根下的实际路径。宿主工具自带、未纳入中心化的 skill（如 WorkBuddy 内置 12 个）也会出现在索引中。
 
 > **注意**：`remote_defaults` 已迁移至 `skills-config.yaml` 的 `remote` 块；registry 仅保留 per-skill 运行时状态。
 

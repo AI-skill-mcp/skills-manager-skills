@@ -27,6 +27,7 @@ from skills_config import (
     DEFAULT_SKILLS_ROOT,
     apply_watch_and_commit,
     check_all_skills,
+    collect_roots,
     git_dirty,
     is_initialized,
     load_config,
@@ -137,14 +138,16 @@ def extract_use_cases(description: str) -> list[str]:
 
 def scan_skill_dir(
     skill_dir: Path,
-    root: Path,
+    root_label: str,
+    root_path: Path,
+    canonical_root: Path | None,
     remote_defaults: dict[str, Any] | None = None,
     existing_git: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """
     扫描单个 skill 目录元数据。
 
-    输入：skill 目录、真身根目录、remote_defaults、已有 git 索引块
+    输入：skill 目录、所在根标签、所在根路径、中心化根路径、remote_defaults、已有 git 索引块
     输出：索引条目字典；非 skill 返回 None
     """
     skill_md = skill_dir / "SKILL.md"
@@ -153,15 +156,24 @@ def scan_skill_dir(
     fm = parse_frontmatter(skill_md)
     name = str(fm.get("name", skill_dir.name))
     description = str(fm.get("description", "") or "")
-    git_meta = build_git_meta(skill_dir, name, remote_defaults, existing_git)
-    dirty = git_dirty(skill_dir)
+    real = skill_dir.resolve()
+    git_meta = build_git_meta(real, name, remote_defaults, existing_git)
+    dirty = git_dirty(real)
     git_meta["dirty"] = dirty
+
+    # path 优先用中心化根（若不存在则用当前根），保证远程脚本沿用稳定的相对路径
+    if canonical_root and (canonical_root / name).exists():
+        path = str(Path(canonical_root.name) / name)
+    else:
+        path = str(Path(root_path.name) / skill_dir.name)
+
     return {
         "name": name,
         "use_cases": extract_use_cases(description),
         "summary": description[:200] if description else f"Skill: {name}",
-        "updated_at": skill_updated_at(skill_dir),
-        "path": str(skill_dir.relative_to(root.parent if root.name == "skills" else root.parent)),
+        "updated_at": skill_updated_at(real),
+        "path": path,
+        "real_path": str(real),
         "git_managed": git_meta["managed"],
         "git": git_meta,
         "has_local_changes": dirty,
@@ -169,12 +181,17 @@ def scan_skill_dir(
     }
 
 
-def discover_skills(root: Path, registry_data: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+def discover_skills(
+    root: Path,
+    root_label: str,
+    canonical_root: Path | None,
+    registry_data: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     """
-    发现 root 下所有含 SKILL.md 的子目录。
+    发现单个 root 下所有含 SKILL.md 的子目录。
 
-    输入：真身根目录、已有 registry（用于 remote_defaults 与 git 块合并）
-    输出：索引条目列表
+    输入：真身根目录、根标签、中心化根路径、已有 registry（用于 remote_defaults 与 git 块合并）
+    输出：索引条目列表（每条含 contexts=[root_label]、locations={label: path}）
     """
     registry_data = registry_data or {}
     remote_defaults = remote_defaults_from_config(load_config()) or registry_data.get("remote_defaults") or {}
@@ -190,17 +207,61 @@ def discover_skills(root: Path, registry_data: dict[str, Any] | None = None) -> 
     for child in sorted(root.iterdir()):
         if not child.is_dir() or child.name.startswith("."):
             continue
-        existing_git = existing_by_name.get(child.name) or existing_by_name.get(
-            parse_frontmatter(child / "SKILL.md").get("name", child.name) if (child / "SKILL.md").exists() else child.name,
-            {},
+        fname = (
+            parse_frontmatter(child / "SKILL.md").get("name", child.name)
+            if (child / "SKILL.md").exists()
+            else child.name
         )
-        entry = scan_skill_dir(child, root, remote_defaults, existing_git)
+        existing_git = existing_by_name.get(child.name) or existing_by_name.get(fname, {})
+        entry = scan_skill_dir(child, root_label, root, canonical_root, remote_defaults, existing_git)
         if entry:
-            cfg = load_config()
-            rel_root = (cfg.get("workspace") or {}).get("skills_root", DEFAULT_SKILLS_ROOT)
-            entry["path"] = str(Path(rel_root) / child.name)
+            entry["contexts"] = [root_label]
+            entry["locations"] = {root_label: str(child.resolve())}
             skills.append(entry)
     return skills
+
+
+def discover_all_roots(cfg: dict[str, Any], registry_data: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """
+    扫描全部根目录（中心化 + 宿主工具 + 额外），并按真实路径去重合并。
+
+    - 同一个 skill 若在多个根出现（如 WorkBuddy 软链指向 .agents/skills 真身），
+      只计一条，且 contexts 记录所有出现位置。
+    - 优先以中心化根（central）作为权威 git 元数据来源。
+
+    输入：配置、已有 registry
+    输出：去重合并后的索引条目列表
+    """
+    roots = collect_roots(cfg)
+    canonical_root = None
+    for r in roots:
+        if r["label"] == "central":
+            canonical_root = r["path"]
+            break
+
+    merged: dict[str, dict[str, Any]] = {}
+    for r in roots:
+        for entry in discover_skills(r["path"], r["label"], canonical_root, registry_data):
+            real = entry.get("real_path")
+            if real in merged:
+                # 合并到已有条目：补充出现位置
+                prev = merged[real]
+                if r["label"] not in prev["contexts"]:
+                    prev["contexts"].append(r["label"])
+                prev["locations"][r["label"]] = str((r["path"] / entry["name"]).resolve())
+                # 若当前根是 central，用其 git 元数据覆盖（更权威）
+                if r["label"] == "central":
+                    prev["git"] = entry["git"]
+                    prev["git_managed"] = entry["git_managed"]
+                    prev["has_local_changes"] = entry["has_local_changes"]
+                # path 优先指向 central
+                if r["label"] == "central":
+                    prev["path"] = entry["path"]
+            else:
+                merged[real] = entry
+
+    # 按名称排序，输出稳定列表
+    return [merged[k] for k in sorted(merged.keys(), key=lambda p: merged[p]["name"])]
 
 
 def load_registry(registry_path: Path) -> dict[str, Any]:
@@ -232,8 +293,8 @@ def write_registry(registry_path: Path, skills: list[dict[str, Any]], merge: boo
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Scan .agents/skills and build registry index")
-    parser.add_argument("--root", help="Canonical skills root (default: from skills-config.yaml)")
+    parser = argparse.ArgumentParser(description="Scan skills roots (central + host tool) and build registry index")
+    parser.add_argument("--root", help="Override single skills root (disables multi-root scan)")
     parser.add_argument("--write-registry", action="store_true", help="Write skills-registry.yaml")
     parser.add_argument("--update-registry", action="store_true", help="Alias for --write-registry")
     parser.add_argument("--check-changes", action="store_true", help="Run drift check per config")
@@ -241,21 +302,20 @@ def main() -> None:
 
     cfg = load_config()
     if args.root:
-        root = Path(args.root).resolve()
-    elif is_initialized(cfg):
-        root = skills_root_path(cfg)
+        roots = [{"label": "custom", "path": Path(args.root).resolve()}]
     else:
-        root = Path(".agents/skills").resolve()
+        roots = collect_roots(cfg)
+    root_paths = ", ".join(str(r["path"]) for r in roots)
 
     if args.check_changes or (is_initialized(cfg) and (cfg.get("watch") or {}).get("check_on_invoke")):
         if is_initialized(cfg):
             changes = check_all_skills(cfg)
         else:
-            changes = [
-                {"name": c.name, "path": str(c)}
-                for c in sorted(root.iterdir())
-                if c.is_dir() and not c.name.startswith(".") and (c / "SKILL.md").exists() and git_dirty(c)
-            ]
+            changes = []
+            for r in roots:
+                for c in sorted(r["path"].iterdir()):
+                    if c.is_dir() and not c.name.startswith(".") and (c / "SKILL.md").exists() and git_dirty(c):
+                        changes.append({"name": c.name, "path": str(c)})
         if changes:
             print(f"Local changes detected in {len(changes)} skill(s):")
             for c in changes:
@@ -270,17 +330,21 @@ def main() -> None:
     registry_path = config_registry_path(cfg)
 
     registry_data = load_registry(registry_path) if registry_path.exists() else {}
-    skills = discover_skills(root, registry_data)
+    if args.root:
+        skills = discover_skills(roots[0]["path"], roots[0]["label"], None, registry_data)
+    else:
+        skills = discover_all_roots(cfg, registry_data)
 
-    print(f"Scanned {len(skills)} skill(s) under {root}")
+    print(f"Scanned {len(skills)} skill(s) across: {root_paths}")
     for s in skills:
         git = s.get("git") or {}
         git_flag = "git" if s["git_managed"] else "no-git"
         remote = git.get("remote_url") or git.get("suggested_remote_url") or "-"
         push_flag = " PUSH" if git.get("push_remote") else ""
         dirty_flag = " DIRTY" if s.get("has_local_changes") else ""
+        ctx = ",".join(s.get("contexts", []))
         print(
-            f"  - {s['name']} ({git_flag}, updated {s['updated_at']}, "
+            f"  - {s['name']} [{ctx}] ({git_flag}, updated {s['updated_at']}, "
             f"remote={remote}, status={git.get('push_status')}{push_flag}{dirty_flag})"
         )
 

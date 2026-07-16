@@ -8,6 +8,8 @@
 
 **配置与索引固定在本技能目录**（`skills-config.yaml` / `skills-registry.yaml`），与用户配置的 `workspace.skills_root`（默认 `.agents/skills/`）解耦——更换中心目录后仍能找到配置。
 
+**多根扫描**：默认同时扫描 `workspace.skills_root`（中心化真身，标签 `central`）+ `workspace.tool_skills_dir` 或自动探测的宿主工具目录（如 `~/.workbuddy/skills`，标签 `workbuddy`）+ `extra_roots`。按真实路径去重，软链到中心化的 skill 只计一条（如 `learn-new-knowledge` 显示为 `[central,workbuddy]`），宿主工具自带、未纳入中心化的 skill 也会被纳入管理。
+
 | 文件 | 频率 | 内容 |
 | :--- | :--- | :--- |
 | `SKILL.md` | 高频 | 安装 skill、变动检测、远程推送 |

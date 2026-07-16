@@ -24,6 +24,7 @@ except ImportError:
 from git_remote_utils import setup_remote, suggest_remote_url
 from skills_config import (
     DEFAULT_URL_TEMPLATE,
+    collect_roots,
     load_config,
     remote_defaults_from_config,
     skills_root_path,
@@ -79,7 +80,8 @@ def init_skill_repo(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Git-init individual skill directories")
-    parser.add_argument("--root", default=".agents/skills", help="Canonical skills root")
+    parser.add_argument("--root", default=None, help="Single skills root (default: central skills_root)")
+    parser.add_argument("--all-roots", action="store_true", help="Init across all scan roots (central + host tool + extra). Caution: may git-init host-tool built-in skills")
     parser.add_argument("--only", help="Only init this skill name")
     parser.add_argument("--dry-run", action="store_true", help="Preview without changes")
     parser.add_argument("--setup-remote", action="store_true", help="Add origin from skills-config remote.organization")
@@ -87,25 +89,38 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = load_config()
-    if config_initialized(cfg):
-        root = skills_root_path(cfg)
+    if args.root:
+        roots = [Path(args.root).resolve()]
+    elif args.all_roots:
+        roots = [r["path"] for r in collect_roots(cfg)]
+    elif config_initialized(cfg):
+        roots = [skills_root_path(cfg)]
     else:
-        root = Path(args.root).resolve()
+        roots = [Path(".agents/skills").resolve()]
 
     remote_defaults = load_remote_defaults()
     org = remote_defaults.get("organization")
     url_template = remote_defaults.get("url_template", DEFAULT_URL_TEMPLATE)
-    if not root.exists():
-        print(f"Root not found: {root}", file=sys.stderr)
-        sys.exit(1)
+
+    # 汇总所有根的候选目录，按真实路径去重（避免软链重复初始化）
+    candidates: list[Path] = []
+    seen_real: set[Path] = set()
+    for root in roots:
+        if not root.exists():
+            continue
+        for child in sorted(root.iterdir()):
+            if not child.is_dir() or child.name.startswith("."):
+                continue
+            real = child.resolve()
+            if real in seen_real:
+                continue
+            seen_real.add(real)
+            candidates.append(child)
 
     inited = 0
     skipped = 0
 
-    candidates = [root / args.only] if args.only else sorted(root.iterdir())
     for child in candidates:
-        if not child.is_dir() or child.name.startswith("."):
-            continue
         if args.only and child.name != args.only:
             continue
         if has_git(child):

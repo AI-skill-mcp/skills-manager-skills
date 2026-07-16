@@ -31,8 +31,26 @@ description: >-
 | **本技能目录** `/skills-config.yaml` | 配置（中心目录、远程 org、自动提交等）— **固定在本 skill 包内** |
 | **本技能目录** `/skills-registry.yaml` | 技能索引与推送状态 — **同上，不随中心目录迁移** |
 | `workspace.skills_root` | 用户配置的本地真身中心（默认 `.agents/skills/`，可改） |
+| `workspace.tool_skills_dir` | **当前运行工具**的 skills 目录（如 `~/.workbuddy/skills`），留空自动探测 |
+| `workspace.extra_roots` | 额外要扫描的 skills 根目录列表 |
 
 > 配置/索引保存在本技能目录，避免用户更换 `skills_root` 后找不到配置。
+
+## 多根扫描（中心化 + 宿主工具 + 额外）
+
+本技能**默认同时扫描多个 skills 根目录**，不再只扫中心化目录：
+
+1. `workspace.skills_root` —— 中心化真身目录（标签 `central`）
+2. `workspace.tool_skills_dir` 或自动探测的宿主工具目录（标签如 `workbuddy`）—— 解决「扫不到 WorkBuddy 自带 skills」的问题
+3. `workspace.extra_roots` —— 额外根列表（标签 `extra1`、`extra2`…）
+
+去重规则：按**真实路径（realpath）**合并。若同一 skill 在多个根出现（如 WorkBuddy 以软链指向中心化真身），只计一条，并在索引里记录所有 `contexts`（例如 `learn-new-knowledge` 显示为 `[central,workbuddy]`）。
+
+```bash
+python scripts/scan_skills.py                 # 扫描全部根，输出概览
+python scripts/scan_skills.py --write-registry  # 写 skills-registry.yaml（含 contexts/locations）
+python scripts/skills_config.py check-changes   # 跨全部根检测本地变动（同按 realpath 去重）
+```
 
 未初始化时先读 [workflows/init.md](workflows/init.md)。Schema 见 [reference.md](reference.md)。
 

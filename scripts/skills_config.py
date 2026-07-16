@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -64,6 +65,8 @@ def default_config(cwd: Path | None = None) -> dict[str, Any]:
             "root": str(cwd),
             "scope": "project",
             "skills_root": DEFAULT_SKILLS_ROOT,
+            "tool_skills_dir": None,
+            "extra_roots": [],
         },
         "remote": {
             "enabled": False,
@@ -177,6 +180,118 @@ def skills_root_path(config: dict[str, Any]) -> Path:
     return (root / rel).resolve()
 
 
+# 常见宿主工具的 skills 目录（用于「当前运行工具」自动探测）
+KNOWN_HOST_SKILLS_DIRS = [
+    "~/.workbuddy/skills",
+    "~/.codebuddy/skills",
+    "~/.cursor/skills",
+    "~/.claude/skills",
+    "~/.agents/skills",
+]
+
+
+def host_skills_dir() -> Path:
+    """
+    推断「当前运行工具」的 skills 目录。
+
+    优先通过本脚本被调用时的路径（保留软链路径，不解析真身）推导：
+    - 经软链 ~/.workbuddy/skills/skills-manager-skills 进入 → 返回 ~/.workbuddy/skills
+    - 直接运行真身 .agents/skills/skills-manager-skills → 返回 .agents/skills
+    若调用路径恰好等于中心化根，则回退到已知宿主目录列表中与中心化根不同的第一个。
+    """
+    invoked = Path(sys.argv[0]) if sys.argv else Path(__file__)
+    return Path(invoked).absolute().parent.parent
+
+
+def detect_host_skills_dir(central: Path | None = None) -> Path:
+    """
+    探测当前运行工具的 skills 目录，保证与中心化根不同（避免漏扫宿主目录）。
+
+    输入：中心化根（可选）
+    输出：宿主 skills 目录 Path（可能等于 central，若实在找不到其他）
+    """
+    host = host_skills_dir()
+    if central and host.resolve() == central.resolve():
+        for cand in KNOWN_HOST_SKILLS_DIRS:
+            p = Path(cand).expanduser()
+            if p.exists() and p.resolve() != central.resolve():
+                return p
+    return host
+
+
+def host_label(host_dir: Path) -> str:
+    """为主机 skills 目录生成简短可读标签，如 workbuddy / agents / codebuddy。"""
+    parent = host_dir.expanduser().resolve().parent.name.lstrip(".")
+    return parent or host_dir.name
+
+
+def collect_roots(config: dict[str, Any]) -> list[dict[str, Any]]:
+    """
+    收集所有需要扫描/管理的 skills 根目录（去重、跳过不存在）。
+
+    顺序：
+      1. workspace.skills_root        —— 中心化真身目录（标签 central）
+      2. workspace.tool_skills_dir 或自动探测的宿主工具目录（标签如 workbuddy）
+      3. workspace.extra_roots        —— 额外目录列表
+
+    输出：[{label, path}, ...]
+    """
+    ws = config.get("workspace") or {}
+    roots: list[dict[str, Any]] = []
+
+    center = skills_root_path(config)
+    roots.append({"label": "central", "path": center})
+
+    tool_cfg = ws.get("tool_skills_dir")
+    if tool_cfg:
+        tool_path = Path(os.path.expanduser(str(tool_cfg))).resolve()
+        tool_label = host_label(tool_path)
+    else:
+        tool_path = detect_host_skills_dir(center)
+        tool_label = host_label(tool_path)
+    roots.append({"label": tool_label, "path": tool_path})
+
+    for i, r in enumerate(ws.get("extra_roots") or []):
+        rp = Path(os.path.expanduser(str(r))).resolve()
+        roots.append({"label": f"extra{i + 1}", "path": rp})
+
+    seen: set[Path] = set()
+    out: list[dict[str, Any]] = []
+    for x in roots:
+        if not x["path"].exists():
+            continue
+        rp = x["path"].resolve()
+        if rp in seen:
+            continue
+        seen.add(rp)
+        out.append(x)
+    return out
+
+
+def find_skill_dir(name: str, config: dict[str, Any] | None = None) -> Path | None:
+    """
+    跨全部扫描根查找名为 name 的 skill 目录（按真实路径）。
+
+    优先返回中心化根（central）下的真身目录；否则返回首个命中的根。
+    用于远程推送/拉取时，按名称定位真实目录，避免软链歧义。
+
+    输入：skill 名称、配置（可选）
+    输出：skill 绝对目录 Path，未找到返回 None
+    """
+    cfg = config or load_config()
+    roots = collect_roots(cfg)
+    central: Path | None = None
+    fallback: Path | None = None
+    for r in roots:
+        cand = r["path"] / name
+        if cand.is_dir() and (cand / "SKILL.md").is_file():
+            if r["label"] == "central":
+                central = cand
+            elif fallback is None:
+                fallback = cand
+    return central or fallback
+
+
 def remote_defaults_from_config(config: dict[str, Any]) -> dict[str, Any]:
     """将 config.remote 转为 scan/git 脚本使用的 remote_defaults 结构。"""
     remote = config.get("remote") or {}
@@ -203,6 +318,8 @@ def propose_config(cwd: Path | None = None) -> dict[str, Any]:
     suggested_root = cwd / DEFAULT_SKILLS_ROOT
     cfg["workspace"]["skills_root"] = DEFAULT_SKILLS_ROOT
     cfg["workspace"]["scope"] = "user" if str(cwd) == str(Path.home()) else "project"
+    cfg["workspace"]["tool_skills_dir"] = None
+    cfg["workspace"]["extra_roots"] = []
     cfg["_proposed"] = {
         "skills_root_abs": str(suggested_root),
         "skills_root_exists": suggested_root.exists(),
@@ -236,21 +353,27 @@ def _has_non_git_changes(skill_dir: Path) -> bool:
 
 def check_all_skills(config: dict[str, Any]) -> list[dict[str, Any]]:
     """
-    检查每个 skill 是否发生变动。
+    检查每个 skill 是否发生变动（覆盖全部扫描根，含宿主工具目录）。
 
     输入：配置
-    输出：变动列表 [{name, path, dirty, push_status?}]
+    输出：变动列表 [{name, path, dirty, root}]
     """
-    root = skills_root_path(config)
     changes: list[dict[str, Any]] = []
-    if not root.is_dir():
-        return changes
-    for child in sorted(root.iterdir()):
-        if not child.is_dir() or child.name.startswith(".") or not (child / "SKILL.md").exists():
+    seen_real: set[Path] = set()
+    for root_info in collect_roots(config):
+        root = root_info["path"]
+        if not root.is_dir():
             continue
-        dirty = git_dirty(child)
-        if dirty:
-            changes.append({"name": child.name, "path": str(child), "dirty": True})
+        for child in sorted(root.iterdir()):
+            if not child.is_dir() or child.name.startswith(".") or not (child / "SKILL.md").exists():
+                continue
+            real = child.resolve()
+            if real in seen_real:
+                continue
+            seen_real.add(real)
+            dirty = git_dirty(real)
+            if dirty:
+                changes.append({"name": child.name, "path": str(child), "dirty": True, "root": root_info["label"]})
     return changes
 
 
