@@ -1,0 +1,7 @@
+# Python caches
+*pyc
+__pycache__/
+
+# skills-manager runtime state (user-local, contains absolute paths — must NOT be published)
+skills-config.yaml
+skills-registry.yaml
