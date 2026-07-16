@@ -1,0 +1,39 @@
+# skills-manager
+
+跨工具 Skills 中心化管理。文档按**渐进式披露**组织。
+
+**配置与索引固定在本技能目录**（`skills-config.yaml` / `skills-registry.yaml`），与用户配置的 `workspace.skills_root`（默认 `.agents/skills/`）解耦——更换中心目录后仍能找到配置。
+
+| 文件 | 频率 | 内容 |
+| :--- | :--- | :--- |
+| `SKILL.md` | 高频 | 安装 skill、变动检测、远程推送 |
+| `workflows/init.md` | 低频 | 首次初始化（按需载入） |
+| `workflows/unify.md` | 低频 | 统一管理 / 迁移（按需载入） |
+| `reference.md` | 按需 | 路径表、配置 Schema |
+| `examples.md` | 按需 | 命令示例 |
+
+## 结构
+
+```
+skills-manager-skills/          # 本技能包
+├── SKILL.md
+├── skills-config.yaml          # 初始化后生成（固定在此）
+├── skills-registry.yaml        # 扫描后生成（固定在此）
+├── workflows/
+│   ├── init.md
+│   └── unify.md
+├── reference.md
+├── examples.md
+└── scripts/
+    ├── skills_config.py
+    ├── scan_skills.py
+    ├── init_skill_git.py
+    ├── remote_config.py
+    ├── git_remote_utils.py
+    ├── detect_tools.py
+    └── migrate_skill.py
+```
+
+## 依赖
+
+Python 3.10+ · PyYAML · Git · gh（可选）
