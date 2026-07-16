@@ -2,6 +2,10 @@
 
 跨工具 Skills 中心化管理。文档按**渐进式披露**组织。
 
+![Skills 中心化管理总体架构](assets/skills-manager-architecture.png)
+
+**架构要点**：各宿主工具（Cursor / Claude / Codex 等）的 `skills/` 仅为软链接；物理真身集中在用户配置的 `workspace.skills_root`；`skills-config.yaml` 与 `skills-registry.yaml` 固定在本技能包内，与中心目录解耦；远程 Git Organization 负责推送与本地化拉取。
+
 **配置与索引固定在本技能目录**（`skills-config.yaml` / `skills-registry.yaml`），与用户配置的 `workspace.skills_root`（默认 `.agents/skills/`）解耦——更换中心目录后仍能找到配置。
 
 | 文件 | 频率 | 内容 |
